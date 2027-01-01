@@ -30,6 +30,83 @@ test("Customer isolation, historical prices, individual PDF, duplicate send guar
   const book = async () =>
     (await call("book?month=" + month + "&id=u1")).json();
   const before = await book();
+  assert.equal(before.backup, undefined);
+  assert.equal((await call("archive.zip?month=" + month)).status, 403);
+  for (const name of ["cloud", "finalize"])
+    assert.equal((await call(name, "u0", { month })).status, 403);
+  const jan = "2025-01",
+    feb = "2025-02";
+  const register = async (m) => (await call("book?month=" + m, "admin")).json();
+  const janBill = (await register(jan)).users.find((u) => u.id === "u0");
+  const edit = {
+    month: jan,
+    id: "u0",
+    hash: janBill.hash,
+    cow: 7000,
+    buffalo: 9000,
+    changes: [{ day: 31, values: [1000, 0, 0, 500] }],
+  };
+  assert.equal((await call("month", "admin", edit)).status, 200);
+  const january = await register(jan);
+  const febBill = (await register(feb)).users.find((u) => u.id === "u0");
+  assert.equal(febBill.amount, 0);
+  assert.equal(febBill.rows.length, 28);
+  assert.equal(
+    (
+      await call("month", "admin", {
+        ...edit,
+        month: feb,
+        hash: febBill.hash,
+        changes: [{ day: 1, values: [0, 2000, 0, 0] }],
+      })
+    ).status,
+    200,
+  );
+  const finalJan = (await register(jan)).users.find((u) => u.id === "u0");
+  assert.equal(finalJan.amount, 11500);
+  assert.equal(finalJan.rows[30].amount, 11500);
+  assert.equal(
+    (await register(feb)).users.find((u) => u.id === "u0").amount,
+    18000,
+  );
+  assert.equal(
+    (
+      await call("finalize", "admin", {
+        month: jan,
+        version: january.backup.version,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call("finalize", "admin", {
+        month: feb,
+        version: january.backup.version,
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await call("send", "admin", { month: feb, id: "u0", hash: finalJan.hash }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await call("send", "admin", { month: jan, id: "u0", hash: finalJan.hash }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await register(feb)).users.find((u) => u.id === "u0").status,
+    "Unsent",
+  );
+  const zip = await call("archive.zip?month=" + jan, "admin");
+  assert.equal(
+    Buffer.from(await zip.arrayBuffer()).toString("ascii", 0, 2),
+    "PK",
+  );
+
   assert.equal((await call("brevo-check", "u0", {})).status, 403);
   assert.equal((await call("brevo-check", "admin", {})).status, 200);
   for (const path of ["announce", "invite", "rates", "customer"])

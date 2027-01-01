@@ -34,9 +34,18 @@ Before changing deployment or environment settings, stop entries and save a cons
 
 The importer uses a MongoDB transaction and refuses a nonempty destination. Review record counts and verify a previous bill before resuming. Skip this step for a new dairy.
 
-## Export to Google Sheets
+## Monthly records and automatic Google Sheets backups
 
-Admin → Bills → select month → Export to Sheets. Confirm to replace columns A through J in the dedicated MilkBook YYYY-MM tab. Other months stay separate. Includes names, email addresses, monthly totals, email status, daily quantities and rates. Keep the spreadsheet private. This is a manual, one-way report. Edits in Sheets do not affect MongoDB. No customer logins, device tokens or passwords are exported. Re-export after corrections.
+Use one Render web service instance. Each saved day belongs to the customer UID, year, month and day. Rates are stored with the entry. In India time, a new month starts at midnight. The monthly picker opens earlier records without changing other months.
+
+- The app commits the entries and a pending sync marker in one MongoDB transaction. The worker exports the selected month's current records to MilkBook YYYY-MM in the configured private spreadsheet. It also picks up older MongoDB months on first deployment. Keep columns A–J in those tabs reserved for the app. Each sync replaces that range, including corrections and removals. No spreadsheet edits are imported.
+- The worker checks every minute while the server runs. It creates the new month's tab when awake or on the first wake after midnight. A sleeping or offline server cannot run an exact midnight schedule. Pending work survives restarts. After fixing access or quotas, use Backup → Sync now or let the worker retry. Use Refresh status to check progress. This report includes names, email addresses, daily quantities, prices and monthly totals. Keep sharing restricted.
+- On the last day after deliveries or any later date, select the month in Bills and confirm Send bills to everyone. The app first creates a Final YYYY-MM tab with a version suffix, named summaries and all calendar dates per person. Empty rows mean no entry. The status column reflects the review, before sending. A failed snapshot halts bulk email. A correction produces a separate version. Unchanged versions reuse their final tab. Individual Send remains available for a single current statement. No automatic emails are sent at rollover.
+- Admin → Backup → select the month. Download all creates a ZIP of individually named PDFs from MongoDB. PDF next to a customer downloads one. This includes zero balances. Keep the page open during a backup or email batch.
+
+## Cloudinary
+
+Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET on the server. The API key alone is insufficient. Never commit these values or publish them in frontend configuration. In Backup select Back up PDFs and confirm. The app uploads authenticated raw files under public IDs of the form brajwasi-dairy/bills/YYYY-MM/<bill-version>.pdf. The identifier excludes contact details. The name and dates appear inside the document. MongoDB retains the asset reference for each version. Repeating a backup skips recorded versions and retries missing ones. Corrections create new files. The saved count reflects upload receipts, not a live inventory after external deletions. Local downloads and Sheets work independently of Cloudinary.
 
 ## Daily use
 

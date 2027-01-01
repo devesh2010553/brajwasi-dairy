@@ -16,11 +16,23 @@ export function configureSheets(account) {
   });
   return auth;
 }
-export function sheetRequests(month, users, existing) {
-  const title = "MilkBook " + month;
+export function sheetRequests(
+  month,
+  users,
+  existing,
+  title = "MilkBook " + month,
+) {
+  const final = title.startsWith("Final ");
   const sheetId = existing?.sheetId ?? randomInt(1, 2147483647);
   const rows = [
-    ["Customer", "Email", "Cow L", "Buffalo L", "Bill INR", "Email status"],
+    [
+      "Customer",
+      "Email",
+      "Cow L",
+      "Buffalo L",
+      "Bill INR",
+      final ? "Status at review" : "Email status",
+    ],
   ];
   for (const u of users)
     rows.push([
@@ -49,18 +61,22 @@ export function sheetRequests(month, users, existing) {
   );
   for (const u of users)
     for (const r of u.rows)
-      if (r.amount != null)
+      if (final || r.amount != null)
         rows.push([
           u.name,
           u.email,
           month + "-" + String(r.day).padStart(2, "0"),
-          r.a / 1000,
-          r.b / 1000,
-          r.c / 1000,
-          r.d / 1000,
-          r.cprice / 100,
-          r.bprice / 100,
-          r.amount / 100,
+          ...(r.amount == null
+            ? ["", "", "", "", "", "", ""]
+            : [
+                r.a / 1000,
+                r.b / 1000,
+                r.c / 1000,
+                r.d / 1000,
+                r.cprice / 100,
+                r.bprice / 100,
+                r.amount / 100,
+              ]),
         ]);
   const gridProperties = {
     rowCount: Math.max(rows.length, existing?.gridProperties.rowCount || 100),
@@ -119,7 +135,13 @@ export function sheetRequests(month, users, existing) {
   });
   return requests;
 }
-export async function exportMonth(id, month, users, client = auth) {
+export async function exportMonth(
+  id,
+  month,
+  users,
+  client = auth,
+  title = "MilkBook " + month,
+) {
   const url = "https://sheets.googleapis.com/v4/spreadsheets/" + id;
   const { data } = await client.request({
     url,
@@ -127,12 +149,13 @@ export async function exportMonth(id, month, users, client = auth) {
     timeout: 15000,
   });
   const existing = data.sheets.find(
-    (s) => s.properties.title === "MilkBook " + month,
+    (s) => s.properties.title === title,
   )?.properties;
+  if (existing && title.startsWith("Final ")) return;
   await client.request({
     url: url + ":batchUpdate",
     method: "POST",
-    data: { requests: sheetRequests(month, users, existing) },
+    data: { requests: sheetRequests(month, users, existing, title) },
     timeout: 60000,
   });
 }

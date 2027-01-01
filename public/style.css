@@ -765,3 +765,74 @@ article p {
     display: none;
   }
 }
+.backgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.backgrid .panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0;
+}
+.backgrid .row {
+  width: 100%;
+}
+.backgrid p {
+  margin: 0;
+  flex: 1;
+}
+.backgrid small {
+  overflow-wrap: anywhere;
+}
+.fileline {
+  padding: 15px 22px;
+  border-top: 1px solid var(--line);
+}
+.fileline b {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1060px) {
+  .wrap {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 0;
+  }
+  .brand {
+    margin-right: auto;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+  }
+  nav button {
+    flex: 1;
+  }
+}
+@media (max-width: 720px) {
+  .backgrid {
+    grid-template-columns: 1fr;
+  }
+  .fileline {
+    padding: 12px;
+  }
+  .backgrid .inline {
+    flex-wrap: wrap;
+  }
+  nav button {
+    padding: 9px 1px;
+    gap: 4px;
+    flex-direction: column;
+  }
+}
+@media (max-width: 380px) {
+  nav button {
+    font-size: 10px;
+  }
+  .fileline .avatar {
+    display: none;
+  }
+}

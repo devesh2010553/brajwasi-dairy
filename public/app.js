@@ -105,13 +105,27 @@ async function api(path, body, retry = false) {
     }
     throw Error(result.error || "Request failed. Try again.");
   }
-  return path.startsWith("pdf") ? r.blob() : r.json();
+  return path.startsWith("pdf") || path.startsWith("archive.zip")
+    ? r.blob()
+    : r.json();
 }
 async function load() {
   const account = auth?.currentUser;
   const m = month;
   const result = await api("book?month=" + m);
   if (m !== month || account !== auth?.currentUser) return;
+  if (
+    !changes.size &&
+    !busy &&
+    !modal.open &&
+    month === cfg.today.slice(0, 7) &&
+    data &&
+    result.today.slice(0, 7) !== month
+  ) {
+    cfg.today = result.today;
+    month = result.today.slice(0, 7);
+    return load();
+  }
   if (changes.size) return;
   data = result;
   cfg.today = data.today;
@@ -126,19 +140,21 @@ function render() {
     u = current(),
     name = admin ? "Admin" : u.name;
   const tabs = admin
-    ? ["Customers", "Bills", "Rates", "Announce"]
+    ? ["Customers", "Bills", "Rates", "Announce", "Backup"]
     : ["Milk card", "Updates"];
   const items = admin
-    ? ["users", "receipt-text", "tags", "megaphone"]
+    ? ["users", "receipt-text", "tags", "megaphone", "archive"]
     : ["milk", "megaphone"];
   const view =
-    tab === "Announce" || tab === "Updates"
-      ? announcements()
-      : u
-        ? ledger(u)
-        : tab === "Rates"
-          ? pricing()
-          : overview();
+    tab === "Backup"
+      ? backupPage()
+      : tab === "Announce" || tab === "Updates"
+        ? announcements()
+        : u
+          ? ledger(u)
+          : tab === "Rates"
+            ? pricing()
+            : overview();
   main.innerHTML =
     (cfg.demo
       ? `<div class="demo">Demo · Sample data only ${btn("switch", admin ? "View as customer →" : "Return to admin →")}</div>`
@@ -297,7 +313,11 @@ async function saveMonth() {
     });
     changes.clear();
     await load();
-    notify("Milk register saved");
+    notify(
+      data.backup.sheets.state === "Retry pending"
+        ? "Saved in MongoDB. Sheets retry pending."
+        : "Milk register saved",
+    );
   } finally {
     busy = false;
     controls.forEach((el) => (el.disabled = false));
@@ -355,12 +375,22 @@ function entry(u, d) {
 }
 let batch = [],
   sending = false;
-function review(list) {
+let finalVersion = null;
+function review(list, bulk = false) {
+  finalVersion = bulk ? data.backup.version : null;
+  if (bulk && !data.backup.canFinalize)
+    return popup(
+      "Month still open",
+      "<p>Send all is available on the last day of " +
+        labelMonth() +
+        " (India time) or later. Choose a previous month for earlier bills.</p>",
+    );
+
   batch = list;
   popup(
     "Review · " + labelMonth(),
-    list.length
-      ? `<p>${cfg.demo ? "Simulation only. " : ""}Each customer gets a separate email with their own PDF. Only unsent, positive balances are included. Changed bills can be sent again. Keep this page open until complete.</p>${list.map((u) => "<p>" + esc(u.email) + " · " + money(u.amount) + "</p>").join("")}<form id="send">${submit((cfg.demo ? "Simulate" : "Confirm") + " · " + list.length + " emails")}</form>`
+    list.length || bulk
+      ? `<p>${cfg.demo ? "Simulation only. " : ""}${bulk ? "The final register for every customer will be saved in Google Sheets before sending. " : ""}Each customer gets a separate email with their own PDF. Only unsent, positive balances are included. Changed bills can be sent again. Keep this page open until complete.</p>${list.map((u) => "<p>" + esc(u.email) + " · " + money(u.amount) + "</p>").join("")}<form id="send">${submit((cfg.demo ? "Simulate" : "Confirm") + " · " + list.length + " emails")}</form>`
       : "<p>No unsent bills with a positive total.</p>",
   );
 }
@@ -369,6 +399,12 @@ async function deliver() {
   const errors = [];
   let count = 0;
   try {
+    let title = "";
+    if (finalVersion) {
+      modal.querySelector("h2").textContent = "Saving final register…";
+      const result = await api("finalize", { month, version: finalVersion });
+      title = result.title;
+    }
     for (const u of batch) {
       modal.querySelector("h2").textContent =
         "Processing " + (count + errors.length + 1) + " of " + batch.length;
@@ -386,7 +422,14 @@ async function deliver() {
         " of " +
         batch.length +
         (cfg.demo ? " simulated" : " accepted by Brevo") +
-        "</p>",
+        "</p>" +
+        (title
+          ? "<p>" +
+            (cfg.demo ? "Simulated" : "Saved") +
+            " · " +
+            esc(title) +
+            "</p>"
+          : ""),
     );
     $("dialog .error").textContent = errors.join("\n");
     await load();
@@ -410,6 +453,15 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (
+    e.target.matches(".month") &&
+    (!e.target.validity.valid ||
+      !/^20\d\d-(0[1-9]|1[012])$/.test(e.target.value) ||
+      e.target.value > cfg.today.slice(0, 7))
+  ) {
+    e.target.value = month;
+    return;
+  }
   if (e.target.matches(".month") && e.target.validity.valid && e.target.value) {
     if (!leave()) {
       e.target.value = month;
@@ -427,6 +479,83 @@ document.addEventListener("change", (e) => {
       .finally(() => (main.inert = false));
   }
 });
+function backupPage() {
+  const b = data.backup,
+    s = b.sheets,
+    users = data.users;
+  const saved = new Set(b.archived);
+  const count = users.filter((u) => saved.has(u.hash)).length;
+  const syncTime = s.syncedAt
+    ? new Date(s.syncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+    : null;
+  return `<div class="title"><div><h1>Backup</h1><p>${labelMonth()} · ${users.length} customer bills</p></div>${picker()}</div>
+ <div class="backgrid">
+ <article class="panel pad"><div class="row"><span class="badge">${icon("sheet")}</span><span class="chip ${s.state === "Synced" ? "good" : ""}">${esc(s.state)}</span></div><h2>Google Sheets</h2>
+ <p>MilkBook ${month} updates automatically after a save. ${syncTime ? "Last sync " + esc(syncTime) + " IST." : ""}</p>
+ ${s.final ? "<small>Last month-end copy · " + esc(s.final) + "</small>" : ""}
+ <div class="inline">${btn("sheets", "Sync now", "refresh-cw")}${btn("refresh", "Refresh status")}</div></article>
+ <article class="panel pad"><div class="row"><span class="badge blue">${icon("cloud-upload")}</span><span class="chip">${count} / ${users.length} saved</span></div><h2>Cloudinary</h2><p>${cfg.demo ? "Demo mode simulates private uploads." : b.cloud ? "Save a private PDF for each customer. Unchanged copies are skipped." : "Add your Cloudinary credentials on the server to enable private PDF backups."}</p>
+ ${btn("cloud", "Back up PDFs", "cloud-upload", "primary")}</article></div>
+ <div class="panel"><div class="row pad"><div><h2>Customer PDFs</h2><p>Download one bill or a ZIP for ${labelMonth()}.</p></div>${btn("zip", "Download all", "folder-down")}</div>
+ ${users.map((u) => `<div class="row fileline"><div class="inline">${avatar(u.name)}<div><b>${esc(u.name)}</b><small>${money(u.amount)} · ${saved.has(u.hash) ? "Backed up" : "Not backed up"}</small></div></div>${btn("pdf", "PDF", "download", "", u.id)}</div>`).join("")}</div>`;
+}
+function download(blob, filename) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 20000);
+}
+async function cloudBackup() {
+  const b = data.backup,
+    done = new Set(b.archived);
+  if (!cfg.demo && !b.cloud) throw Error("Cloudinary credentials are missing.");
+  const list = data.users.filter((u) => !done.has(u.hash));
+  if (!list.length) return notify("All current PDFs are backed up.");
+  if (
+    !confirm(
+      "Save " +
+        list.length +
+        " private customer PDFs for " +
+        labelMonth() +
+        " in Cloudinary?",
+    )
+  )
+    return;
+  sending = true;
+  const failures = [];
+  let saved = 0;
+  try {
+    popup(
+      "Preparing PDFs",
+      "<p>Keep this page open until the uploads finish.</p>",
+    );
+    for (const [index, u] of list.entries()) {
+      modal.querySelector("h2").textContent =
+        "Backing up " + (index + 1) + " of " + list.length;
+      try {
+        await api("cloud", { id: u.id, month, hash: u.hash });
+        saved++;
+      } catch (e) {
+        failures.push(u.name + " — " + e.message);
+      }
+    }
+    popup(
+      cfg.demo ? "Simulation complete" : "Backup results",
+      "<p>" +
+        saved +
+        " of " +
+        list.length +
+        (cfg.demo ? " simulated." : " saved in Cloudinary.") +
+        "</p>",
+    );
+    $("dialog .error").textContent = failures.join("\n");
+    await load();
+  } finally {
+    sending = false;
+  }
+}
+
 async function action(a, id) {
   const u = data?.users.find((x) => x.id === id);
   if (busy) return;
@@ -486,6 +615,18 @@ async function action(a, id) {
           "</p><small>No email was sent by this check.</small>",
       );
     }
+    case "cloud":
+      return cloudBackup();
+    case "refresh":
+      return load();
+    case "zip": {
+      const m = month;
+      notify("Preparing PDFs…");
+      return download(
+        await api("archive.zip?month=" + m),
+        "Brajwasi-Dairy-" + m + ".zip",
+      );
+    }
     case "sheets": {
       if (cfg.demo) return notify("Google Sheets export requires live mode.");
       if (
@@ -497,21 +638,21 @@ async function action(a, id) {
       )
         return;
       await api("sheets", { month });
+      await load();
       return notify("Monthly ledger exported to Google Sheets.");
     }
     case "bulk":
-      return review(data.users.filter(ready));
+      return review(data.users.filter(ready), true);
     case "send":
       return review([u]);
     case "pdf": {
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(
-        await api("pdf/" + encodeURIComponent(id) + "?month=" + month),
+      const m = month;
+      const name =
+        u.name.replace(/[^\p{L}\p{M}\p{N} -]/gu, "").trim() || "Customer";
+      return download(
+        await api("pdf/" + encodeURIComponent(id) + "?month=" + m),
+        name + "-" + m + ".pdf",
       );
-      link.download = "Brajwasi-Dairy-" + month + ".pdf";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 20000);
-      return;
     }
     case "Account":
       return popup(
@@ -735,6 +876,14 @@ async function promptPush() {
         btn("close", "Later"),
     );
 }
+setInterval(() => {
+  if (!data || busy || sending || modal.open || document.hidden || changes.size)
+    return;
+  const now = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  if (now !== cfg.today) {
+    if (!$("form")) load().catch(fail);
+  }
+}, 60000);
 start().catch((e) => {
   main.textContent = e.message;
 });

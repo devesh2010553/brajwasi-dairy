@@ -1,9 +1,18 @@
+import {
+  indiaDate,
+  canFinalize,
+  version,
+  cloudSettings,
+  uploadBill,
+  downloadZip,
+  sheetBackups,
+} from "./backups.js";
 import { settings, diagnose, explanation } from "./brevo.js";
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { connect, demoDatabase, keyFor } from "./storage.js";
-import { exportMonth, configureSheets } from "./sheets.js";
+import { configureSheets } from "./sheets.js";
 import { randomBytes, createHash } from "node:crypto";
 import { configureFirebase, verifySession } from "./identity.js";
 import { brand, billText, email as sendEmail, invite } from "./messages.js";
@@ -48,7 +57,17 @@ await prices.updateOne(
   { $setOnInsert: { cow: 7000, buffalo: 9000 } },
   { upsert: true },
 );
-const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+const today = indiaDate;
+const backups = sheetBackups({
+  db,
+  statements,
+  sheetId: env.GOOGLE_SHEET_ID,
+  demo,
+});
+const cloud = cloudSettings(env),
+  archives = db.collection("pdfArchives");
+if (!demo) await archives.createIndex({ month: 1 });
+
 if (demo) {
   for (const [i, name] of [
     "Aarav Sharma",
@@ -240,14 +259,27 @@ function month(m) {
 }
 app.get("/api/book", async (req, res) => {
   const m = month(req.query.month);
+  const users = await statements(m, req.customer);
+  const summary = req.admin
+    ? {
+        sheets: await backups.status(m),
+        version: version(users),
+        canFinalize: canFinalize(m),
+        cloud: !!cloud && !demo,
+        archived: (await archives.find({ month: m }).toArray()).map(
+          (a) => a._id,
+        ),
+      }
+    : undefined;
   res.json({
+    backup: summary,
     admin: req.admin,
     today: today(),
     announcements: demo
       ? (await news.find().toArray()).reverse().slice(0, 30)
       : await news.find().sort({ createdAt: -1 }).limit(30).toArray(),
     rates: req.admin ? await rates() : null,
-    users: await statements(m, req.customer),
+    users,
   });
 });
 app.get("/api/pdf/:id", async (req, res) => {
@@ -479,6 +511,7 @@ app.post("/api/month", async ({ body: b }, res) => {
         );
       }
     }
+    await backups.queue(m, options);
   }
   if (demo) await save();
   else
@@ -487,6 +520,7 @@ app.post("/api/month", async ({ body: b }, res) => {
         writeConcern: { w: "majority" },
       }),
     );
+  backups.schedule(m);
   void push(u.id, "Your milk register for " + m + " was updated.").catch(() =>
     console.warn("Push unavailable"),
   );
@@ -494,22 +528,86 @@ app.post("/api/month", async ({ body: b }, res) => {
 });
 app.post("/api/sheets", async (req, res) => {
   const m = month(req.body.month);
+  check(backups.enabled, "Set GOOGLE_SHEET_ID to enable Sheets export.");
+  await backups.queue(m);
   check(
-    !demo && /^[a-zA-Z0-9_-]+$/.test(env.GOOGLE_SHEET_ID || ""),
-    "Set GOOGLE_SHEET_ID to enable Sheets export.",
+    await backups.sync(m),
+    "Saved in MongoDB. Sheets sync will retry. Check Sheets access and quotas.",
+    502,
+  );
+  res.json({});
+});
+app.post("/api/finalize", async (req, res) => {
+  const m = month(req.body.month);
+  check(
+    canFinalize(m),
+    "Send all is available from the last day of the month in India.",
   );
   const users = await statements(m);
-  check(users.length, "No customers to export.");
+  check(
+    users.length && version(users) === req.body.version,
+    "Records changed. Refresh and review again.",
+    409,
+  );
   try {
-    await exportMonth(env.GOOGLE_SHEET_ID, m, users);
+    const title = await backups.finalize(m, users);
+    res.json({ title });
   } catch {
     check(
       false,
-      "Export failed. Check the spreadsheet ID, Sheets API and service account editor access.",
+      "Final Google Sheet could not be saved. No batch emails were sent. Check GOOGLE_SHEET_ID and editor access.",
       502,
     );
   }
-  res.json({});
+});
+app.get("/api/archive.zip", async (req, res) => {
+  const m = month(req.query.month),
+    users = await statements(m);
+  check(users.length, "No customers found.");
+  await downloadZip(res, m, users);
+});
+app.post("/api/cloud", async (req, res) => {
+  const m = month(req.body.month),
+    user = await customer(req.body.id);
+  check(user && m <= today().slice(0, 7));
+  const bill = (await statements(m, user))[0];
+  check(
+    req.body.hash === bill.hash,
+    "Bill changed. Refresh and back up again.",
+    409,
+  );
+  if (demo) return res.json({ simulated: true });
+  check(
+    cloud,
+    "Set Cloudinary cloud name, API key and API secret on the server.",
+  );
+  if (await archives.findOne({ _id: bill.hash }))
+    return res.json({ existing: true });
+  let asset;
+  try {
+    asset = await uploadBill(m, bill, cloud);
+  } catch {
+    check(
+      false,
+      "Private PDF upload failed. Check Cloudinary credentials and upload settings.",
+      502,
+    );
+  }
+  await archives.updateOne(
+    { _id: bill.hash },
+    {
+      $setOnInsert: {
+        month: m,
+        uid: user.id,
+        name: user.name,
+        amount: bill.amount,
+        asset,
+        createdAt: new Date(),
+      },
+    },
+    { upsert: true },
+  );
+  res.json({ saved: true });
 });
 app.post("/api/brevo-check", occasional, async (req, res) => {
   res.json({
@@ -579,6 +677,7 @@ app.post("/api/send", async ({ body: b }, res) => {
     { _id: bill.hash },
     { $set: { status: demo ? "Simulated" : "Sent" } },
   );
+  await backups.queue(m).catch(() => console.warn("Email status sync delayed"));
   void push(u.id, "Your monthly milk bill is ready.").catch(() =>
     console.warn("Notification unavailable"),
   );
@@ -601,3 +700,28 @@ app.get("/health", async (req, res) => {
 app.listen(env.PORT || 3000, demo ? "127.0.0.1" : env.HOST || "127.0.0.1", () =>
   console.log("Brajwasi Dairy http://localhost:" + (env.PORT || 3000)),
 );
+
+if (backups.enabled) {
+  let active = false;
+  async function drain() {
+    if (active) return;
+    active = true;
+    try {
+      await backups.tick();
+    } catch {
+      console.warn("Sheets retry deferred");
+    } finally {
+      active = false;
+    }
+  }
+  // Import older registers on first deployment. Never reset an existing marker.
+  async function bootstrap() {
+    for (const m of await entries.distinct("month"))
+      if (/^20[0-9]{2}-(0[1-9]|1[012])$/.test(m))
+        await backups.queue(m, {}, true);
+  }
+  bootstrap()
+    .catch(() => console.warn("Historical sync deferred"))
+    .finally(drain);
+  setInterval(drain, 60000).unref();
+}
