@@ -39,7 +39,7 @@ export function pdf(name, month, bill) {
       .fontSize(size)
       .text(String(s), x, y, { lineBreak: false });
   doc.font("Helvetica-Bold");
-  line("MilkBook", 32, 34, 23, "#087968");
+  line("Brajwasi Dairy", 32, 34, 23, "#087968");
   line("MONTHLY BILL   /   " + month, 395, 40, 12);
   line(
     name

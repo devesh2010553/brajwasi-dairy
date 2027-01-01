@@ -1,4 +1,4 @@
-# MilkBook
+# Brajwasi Dairy
 
 A single-dairy ledger for monthly billing in India. Node.js 24 LTS, Express, MongoDB, Firebase Authentication and Cloud Messaging, PDFKit and Brevo. Production uses an external MongoDB database. Demo data stays in memory.
 
@@ -17,7 +17,7 @@ Visit http://localhost:3000. Select a customer, record litres and open the custo
 ## Set up live mode
 
 1. Use a dedicated Firebase project. Register a web app and copy its web configuration as single-line JSON with quoted keys into FIREBASE_WEB_CONFIG in a local copy of .env.example named .env. Use the default firebaseapp.com auth domain. Enable Email/Password and Google in Authentication. Add your website hostname to the authorized domains.
-2. Create the dairy administrator in Firebase Authentication, copy the exact UID into ADMIN_UID and protect the admin account. Never use a customer's UID. The server checks Firebase tokens and looks up the UID on every request. Unregistered UIDs cannot read records even if Firebase lets them sign in. Create customers inside MilkBook before they first use Google. Existing Firebase accounts are rejected to avoid accidentally linking the wrong account.
+2. Create the dairy administrator in Firebase Authentication, copy the exact UID into ADMIN_UID and protect the admin account. Never use a customer's UID. The server checks Firebase tokens and looks up the UID on every request. Unregistered UIDs cannot read records even if Firebase lets them sign in. Create customers inside Brajwasi Dairy before they first use Google. Existing Firebase accounts are rejected to avoid accidentally linking the wrong account.
 3. Supply Firebase Admin credentials via Application Default Credentials or a service account JSON file outside the project. For a file, set GOOGLE_APPLICATION_CREDENTIALS to its absolute path. Restrict access to the app service user. Never put the private key in the public directory or Git. For managed identity remove that variable.
 4. Generate a Web Push certificate key pair in Firebase Cloud Messaging. Set VAPID_PUBLIC_KEY to the public key and enable the FCM Registration API if required. Customers can tap the bell on HTTPS to opt in. Entry changes and bill sends trigger best-effort notifications. Use a personal device and sign out before sharing it.
 5. Verify a sender in Brevo. Set BREVO_SENDER to that address and BREVO_API_KEY to a transactional API key. Use a test customer you control for the first live send. Password reset links are sent by Firebase.
@@ -40,9 +40,21 @@ Admin → Bills → select month → Export to Sheets. Confirm to replace column
 
 ## Daily use
 
-- Customers → Add customer. Share the generated password privately once. It stays valid until reset. Customers can use Forgot password, Account → Email password reset link, or Google with the same registered email. Keep the registered email fixed. To suspend a lost account, disable its UID in Firebase.
-- Pricing sets default rates. A blank customer rate follows the default. Entries store integer millilitres and paise per litre. Each day rounds to the nearest paise. Rates are captured on first save, including when adding a past date. Editing quantities keeps the saved rates. To correct a rate, review the original entry, remove the day and re-enter it at the correct rate.
-- Enter 0.5 for 500 mL. A blank day has no entry. Save zeros to record no delivery. Select a name to see the full calendar, then a day for details. Dates follow India time. PDF names use Latin characters. Use a transliterated name for the PDF.
+- Customers → Add customer. The app emails a login address and a private Firebase password setup link through Brevo. Use Edit → Resend setup link if needed. If submission fails, a generated initial password appears once for private handoff. It remains valid until reset. Customers can use Forgot password, Account → Email password reset link, or Google with the same registered email. Keep the registered email fixed. To suspend a lost account, disable its UID in Firebase.
+- Rates sets default rates. A blank customer rate follows the default. Entries store integer millilitres and paise per litre. Each day rounds to the nearest paise. Rates are captured on first save, including when adding a past date. Editing quantities keeps the saved rates. To correct a rate, review the original entry, remove the day and re-enter it at the correct rate.
+- Enter 0.5 for 500 mL. A blank day has no entry. Save zeros to record no delivery. Select a name to see the full calendar and type straight into each date through today. Save month commits the changes together on Atlas. Clear all four inputs to remove an existing day. Tap a saved date for its historical prices. Dates follow India time. PDF names use Latin characters. Use a transliterated name for the PDF.
 - At month end choose the month in Bills, review PDFs and select Send or Send bills to everyone. Keep the tab open. Each request uses one recipient and one PDF. Empty and already submitted statements are skipped. Edits create a new bill version. Sent means Brevo accepted the request. Check Brevo logs for actual delivery.
 - If the server loses contact during a send, Pending prevents automatic duplicate emails. Check Brevo's logs before a database operator marks that exact mail document by _id Sent or deletes its Pending record for a confirmed failed send. Resuming a batch skips sent and pending bills.
 - Test with two separate customer accounts before going live. Verify Google and password reset, customer isolation, a sample email attachment, background alerts and backups.
+
+## Login and mobile installation
+
+Open /adminbd for the admin and / for customers over HTTPS. The server checks the Firebase UID on every authenticated request. A URL never grants administrative access. A user signing in on the other page is redirected to the correct one. Account sessions are shared across browser tabs on the same origin. Use separate profiles to test different accounts.
+
+Use the install button or the browser's Add to Home Screen option. The two manifests have distinct app IDs and start URLs. Installation support depends on the browser. Records require a connection and are never placed in an offline service worker cache. Notification reminders appear on sign-in when push is supported and configured. After a browser blocks notifications, permission has to be changed in site settings. Admin → Announce publishes a message to all customers. Updates shows the 30 most recent posts.
+
+Render supplies RENDER_EXTERNAL_URL for welcome emails. For a custom hostname or another host, set APP_URL to the public HTTPS origin without a path. Keep the Firebase authorized domains up to date. Google Sheets retains the original MilkBook tab names to avoid duplicate exports.
+
+## Sign-in diagnostics
+
+Check Render logs for the Firebase admin account verification result. If credential loading fails, check the secret file path, private key JSON and project_id against the public web config. The service account needs Firebase Auth permissions. For an unrecognized admin, compare ADMIN_UID with the Authentication user UID. The client retries a 401 once with a refreshed token. A 503 during verification indicates a server or provider problem. Never share credentials, authorization headers or reset URLs in diagnostic messages.

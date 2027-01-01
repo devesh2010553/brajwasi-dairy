@@ -30,13 +30,74 @@ test("Customer isolation, historical prices, individual PDF, duplicate send guar
   const book = async () =>
     (await call("book?month=" + month + "&id=u1")).json();
   const before = await book();
+  for (const path of ["announce", "invite", "rates", "customer"])
+    assert.equal((await call(path, "u0", {})).status, 403);
+  const adminPage = await fetch(base + "adminbd");
+  assert.match(await adminPage.text(), /admin.webmanifest/);
+  for (const key of ["admin", "dairy"]) {
+    const manifest = await (await fetch(base + key + ".webmanifest")).json();
+    assert.equal(manifest.start_url, key === "admin" ? "/adminbd" : "/");
+    for (const icon of manifest.icons) {
+      const png = Buffer.from(
+        await (await fetch(base + icon.src.slice(1))).arrayBuffer(),
+      );
+      assert.equal(png.readUInt32BE(16), parseInt(icon.sizes));
+    }
+  }
+  assert.equal(
+    (await call("announce", "admin", { message: "Morning update" })).status,
+    200,
+  );
+  assert.equal((await book()).announcements[0].message, "Morning update");
+  const past = "2025-06";
+  const getCustom = async () =>
+    (await (await call("book?month=" + past, "u1")).json()).users[0];
+  const update = {
+    month: past,
+    id: "u1",
+    hash: (await getCustom()).hash,
+    cow: 6500,
+    buffalo: 9000,
+    changes: [
+      { day: 1, values: [1000, 0, 0, 500] },
+      { day: 30, values: [0, 1000, 500, 0] },
+    ],
+  };
+  assert.equal(
+    (
+      await call("month", "admin", {
+        ...update,
+        changes: [...update.changes, { day: 31, values: null }],
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await getCustom()).amount, 0);
+  assert.equal((await call("month", "admin", update)).status, 200);
+  assert.equal((await call("month", "admin", update)).status, 409);
+  const custom = await getCustom();
+  assert.equal(custom.amount, 23250);
+  assert.match(billText(custom, past, custom), /₹232.50/);
+  assert.match(billText(custom, past, custom), /Cow ₹65.00/);
+  assert.equal(
+    (
+      await call("month", "admin", {
+        ...update,
+        hash: custom.hash,
+        changes: [{ day: 1, values: null }],
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await getCustom()).amount, 12250);
+
   assert.equal((await call("sheets", "u0", { month })).status, 403);
   assert.equal((await call("sheets", "admin", { month })).status, 400);
   assert.equal((await call("book?month=" + month, "unknown")).status, 403);
   assert.equal(before.users.length, 1);
   assert.equal(before.users[0].id, "u0");
   assert.equal((await call("pdf/u1?month=" + month)).status, 403);
-  assert.equal((await call("entry", "u0", {})).status, 403);
+  assert.equal((await call("month", "u0", {})).status, 403);
   assert.equal((await call("send", "u0", {})).status, 403);
   const blob = await (await call("pdf/u0?month=" + month)).arrayBuffer();
   assert.equal(Buffer.from(blob).toString("ascii", 0, 4), "%PDF");
@@ -100,4 +161,27 @@ test("Sheets creates a monthly tab and refreshes its bounded range using literal
   assert.equal(update.rows.length, 5);
   assert.equal(update.rows[1].values[0].userEnteredValue.stringValue, "=1+1");
   assert.equal(update.rows[4].values[9].userEnteredValue.numberValue, 115);
+});
+
+import { billText } from "./messages.js";
+import { verifySession } from "./identity.js";
+test("Firebase session handling distinguishes invalid tokens and unavailable verification", async () => {
+  assert.equal((await verifySession(null)).status, 401);
+  assert.equal(
+    (await verifySession("Bearer example", async () => ({ uid: "customer" })))
+      .uid,
+    "customer",
+  );
+  for (const [code, status] of [
+    ["auth/id-token-expired", 401],
+    ["auth/id-token-revoked", 401],
+    ["auth/user-disabled", 401],
+    ["auth/insufficient-permission", 503],
+  ]) {
+    const result = await verifySession("Bearer sample", async () => {
+      throw Object.assign(Error("private"), { code });
+    });
+    assert.equal(result.status, status);
+    assert.ok(!result.error.includes("private"));
+  }
 });

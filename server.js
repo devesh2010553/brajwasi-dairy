@@ -4,7 +4,9 @@ import { rateLimit } from "express-rate-limit";
 import { connect, demoDatabase, keyFor } from "./storage.js";
 import { exportMonth } from "./sheets.js";
 import { randomBytes, createHash } from "node:crypto";
-import { initializeApp } from "firebase-admin/app";
+import { configureFirebase, verifySession } from "./identity.js";
+import { brand, billText, email as sendEmail, invite } from "./messages.js";
+import { pwa } from "./pwa.js";
 import { getAuth } from "firebase-admin/auth";
 import { getMessaging } from "firebase-admin/messaging";
 import { calculate, days, pdf, money } from "./billing.js";
@@ -12,13 +14,28 @@ import { calculate, days, pdf, money } from "./billing.js";
 const env = process.env,
   demo = process.argv.includes("--demo"),
   app = express();
-const config = demo ? {} : JSON.parse(env.FIREBASE_WEB_CONFIG || "{}");
+const config = demo ? {} : configureFirebase(env);
 if (!demo) {
-  if (!env.ADMIN_UID || !config.apiKey || !config.projectId)
-    throw Error("Configure .env first or use npm run demo");
-  initializeApp({ projectId: config.projectId });
+  getAuth()
+    .getUser(env.ADMIN_UID.trim())
+    .then((account) => {
+      console.info(
+        account.disabled
+          ? "Firebase admin account disabled"
+          : "Firebase admin account verified",
+      );
+    })
+    .catch((error) =>
+      console.error(
+        "Check ADMIN_UID, Firebase project and service account permissions:",
+        error.code || "unknown",
+      ),
+    );
 }
-const db = demo ? demoDatabase() : (await connect(env.MONGODB_URI)).db;
+const store = demo ? { db: demoDatabase() } : await connect(env.MONGODB_URI);
+const { db } = store;
+const news = db.collection("announcements");
+if (!demo) await news.createIndex({ createdAt: -1 });
 const customers = db.collection("customers"),
   entries = db.collection("entries"),
   prices = db.collection("rates"),
@@ -117,7 +134,7 @@ async function push(uid, body) {
       try {
         await getMessaging().send({
           token,
-          notification: { title: "MilkBook", body },
+          notification: { title: brand, body },
         });
       } catch (e) {
         if (e.code === "messaging/registration-token-not-registered")
@@ -151,17 +168,7 @@ app.use(
     crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
   }),
 );
-import { readFileSync } from "node:fs";
-app.get("/sw.js", (_, res) =>
-  res
-    .type("js")
-    .send(
-      "const WEB_CONFIG=" +
-        JSON.stringify(config) +
-        ";" +
-        readFileSync("worker.js", "utf8"),
-    ),
-);
+pwa(app, config);
 app.use(express.static("public"));
 for (const file of ["app", "auth", "messaging"])
   app.get("/firebase-" + file + ".js", (_, res) =>
@@ -177,37 +184,53 @@ app.get("/font", (_, res) =>
   ),
 );
 app.get("/config", (_, res) =>
-  res.json({ config, demo, today: today(), vapid: env.VAPID_PUBLIC_KEY }),
+  res
+    .set("Cache-Control", "no-store")
+    .json({ config, demo, today: today(), vapid: env.VAPID_PUBLIC_KEY }),
 );
 app.use(
   "/api",
-  rateLimit({ windowMs: 60000, limit: 600 }),
+  (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  },
   express.json({ limit: "12kb" }),
   async (req, res, next) => {
-    res.set("Cache-Control", "no-store");
+    if (req.method === "POST")
+      check(
+        req.is("application/json") &&
+          req.body &&
+          typeof req.body === "object" &&
+          !Array.isArray(req.body),
+        "A JSON request is required.",
+      );
     let uid;
     if (demo) uid = req.headers["x-demo"] || "admin";
     else {
-      try {
-        uid = (
-          await getAuth().verifyIdToken(
-            (req.headers.authorization || "").replace(/^Bearer /, ""),
-            true,
-          )
-        ).uid;
-      } catch {
-        return res.status(401).json({ error: "Please sign in again." });
-      }
+      const session = await verifySession(req.headers.authorization);
+      if (session.status)
+        return res.status(session.status).json({ error: session.error });
+      uid = session.uid;
     }
-    req.admin = uid === (demo ? "admin" : env.ADMIN_UID);
+    req.admin = uid === (demo ? "admin" : env.ADMIN_UID.trim());
     req.uid = uid;
+    if (!req.admin) req.customer = await customer(uid);
     check(
-      req.admin || (req.customer = await customer(uid)),
+      req.admin || req.customer,
       "This account has no milk card. Contact the dairy.",
       403,
     );
     next();
   },
+);
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 60000,
+    limit: 600,
+    keyGenerator: (req) => req.uid,
+    message: { error: "Too many requests. Try again shortly." },
+  }),
 );
 function month(m) {
   check(typeof m === "string" && /^20\d\d-(0[1-9]|1[012])$/.test(m));
@@ -217,6 +240,10 @@ app.get("/api/book", async (req, res) => {
   const m = month(req.query.month);
   res.json({
     admin: req.admin,
+    today: today(),
+    announcements: demo
+      ? (await news.find().toArray()).reverse().slice(0, 30)
+      : await news.find().sort({ createdAt: -1 }).limit(30).toArray(),
     rates: req.admin ? await rates() : null,
     users: await statements(m, req.customer),
   });
@@ -227,7 +254,7 @@ app.get("/api/pdf/:id", async (req, res) => {
   const u = await customer(req.params.id);
   check(u);
   res
-    .attachment("MilkBook-" + m + ".pdf")
+    .attachment("Brajwasi-Dairy-" + m + ".pdf")
     .send(await pdf(u.name, m, (await statements(m, u))[0]));
 });
 app.post("/api/device", async (req, res) => {
@@ -260,110 +287,207 @@ app.post("/api/rates", async ({ body: b }, res) => {
   );
   res.json({});
 });
-app.post("/api/customer", async ({ body: b }, res) => {
-  const c = b.cow === null ? null : price(b.cow),
-    f = b.buffalo === null ? null : price(b.buffalo);
-  check(
-    typeof b.name === "string" &&
-      b.name.trim() &&
-      b.name.length <= 60 &&
-      typeof b.phone === "string" &&
-      /^[+\d ()-]{7,20}$/.test(b.phone),
-    "Check name and phone",
-  );
-  if (b.id) {
-    check(await customer(b.id));
-    await customers.updateOne(
-      { _id: b.id },
-      { $set: { name: b.name.trim(), phone: b.phone, cow: c, buffalo: f } },
+app.post(
+  "/api/customer",
+  rateLimit({
+    windowMs: 60000,
+    limit: 30,
+    keyGenerator: (req) => req.uid,
+    message: { error: "Please wait before adding more customers." },
+  }),
+  async ({ body: b }, res) => {
+    const c = b.cow === null ? null : price(b.cow),
+      f = b.buffalo === null ? null : price(b.buffalo);
+    check(
+      typeof b.name === "string" &&
+        b.name.trim() &&
+        b.name.length <= 60 &&
+        typeof b.phone === "string" &&
+        /^[+\d ()-]{7,20}$/.test(b.phone),
+      "Check name and phone",
     );
-    return res.json({});
-  }
-  const email = b.email.trim().toLowerCase();
-  check(
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
-      !(await customers.findOne({ email })),
-    "Invalid or duplicate email",
-  );
-  const password = randomBytes(15).toString("base64url") + "!aA4";
-  let id = randomBytes(12).toString("hex");
-  if (!demo) {
-    try {
-      id = (
-        await getAuth().createUser({
-          email,
-          password,
-          displayName: b.name.trim(),
-        })
-      ).uid;
-    } catch (e) {
-      check(
-        false,
-        e.code === "auth/email-already-exists"
-          ? "Email already registered in Firebase."
-          : "Firebase could not create this account. Check your settings.",
+    if (b.id) {
+      check(await customer(b.id));
+      await customers.updateOne(
+        { _id: b.id },
+        { $set: { name: b.name.trim(), phone: b.phone, cow: c, buffalo: f } },
       );
+      return res.json({});
     }
-  }
-  try {
-    await customers.insertOne({
-      _id: id,
-      id,
-      name: b.name.trim(),
-      phone: b.phone,
-      email,
-      cow: c,
-      buffalo: f,
-    });
-  } catch (e) {
-    // A timeout may happen after a successful write. Never remove the identity on an ambiguous result.
-    if (!demo && e.code === 11000 && !(await customer(id)))
-      await getAuth().deleteUser(id);
-    throw e;
-  }
-  res.json({ id, password });
+    check(
+      typeof b.email === "string" && b.email.length <= 254,
+      "Enter a valid email.",
+    );
+    const email = b.email.trim().toLowerCase();
+    check(
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+        !(await customers.findOne({ email })),
+      "Invalid or duplicate email",
+    );
+    const password = randomBytes(15).toString("base64url") + "!aA4";
+    let id = randomBytes(12).toString("hex");
+    if (!demo) {
+      try {
+        id = (
+          await getAuth().createUser({
+            email,
+            password,
+            displayName: b.name.trim(),
+          })
+        ).uid;
+      } catch (e) {
+        check(
+          false,
+          e.code === "auth/email-already-exists"
+            ? "Email already registered in Firebase."
+            : "Firebase could not create this account. Check your settings.",
+        );
+      }
+    }
+    try {
+      await customers.insertOne({
+        _id: id,
+        id,
+        name: b.name.trim(),
+        phone: b.phone,
+        email,
+        cow: c,
+        buffalo: f,
+      });
+    } catch (e) {
+      // A timeout may happen after a successful write. Never remove the identity on an ambiguous result.
+      if (!demo && e.code === 11000 && !(await customer(id)))
+        await getAuth().deleteUser(id);
+      throw e;
+    }
+    const invited = !demo && (await invite({ email, id }));
+    res.json({ id, invited, ...(!invited ? { password } : {}) });
+  },
+);
+const occasional = rateLimit({
+  windowMs: 60000,
+  limit: 10,
+  keyGenerator: (req) => req.uid,
+  message: { error: "Please wait before sending more messages." },
 });
-app.post("/api/entry", async ({ body: b }, res) => {
-  const u = await customer(b.id),
-    m = month(b.month),
-    d = b.day;
+app.post("/api/invite", occasional, async (req, res) => {
+  const user = await customer(req.body.id);
+  check(user);
+  check(
+    demo || (await invite(user)),
+    "Unable to send. Check the registered account, Brevo and app URL.",
+    502,
+  );
+  res.json({ invited: true });
+});
+app.post("/api/announce", occasional, async (req, res) => {
+  const { message } = req.body;
+  check(
+    typeof message === "string" && message.trim() && message.length <= 600,
+    "Enter 1–600 characters.",
+  );
+  await news.insertOne({
+    _id: randomBytes(12).toString("hex"),
+    message: message.trim(),
+    createdAt: new Date(),
+  });
+  if (!demo) {
+    const ids = await devices.distinct("uid");
+    for (let i = 0; i < ids.length; i += 20)
+      await Promise.allSettled(
+        ids
+          .slice(i, i + 20)
+          .filter((id) => id !== req.uid)
+          .map((id) =>
+            push(id, "New dairy announcement. Open the app to read it."),
+          ),
+      );
+  }
+  res.json({});
+});
+app.post("/api/month", async ({ body: b }, res) => {
+  const m = month(b.month),
+    u = await customer(b.id);
   check(
     u &&
-      Number.isInteger(d) &&
-      d >= 1 &&
-      d <= days(m) &&
-      m + "-" + String(d).padStart(2, "0") <= today(),
-    "Choose a valid delivery date through today",
+      Array.isArray(b.changes) &&
+      b.changes.length > 0 &&
+      b.changes.length <= days(m),
   );
-  const key = { uid: u.id, month: m, day: d };
-  const query = { _id: keyFor(key) };
-  if (b.clear) await entries.deleteOne(query);
-  else {
+  const unique = new Set();
+  for (const change of b.changes) {
+    const { day, values } = change || {};
     check(
-      Array.isArray(b.values) &&
-        b.values.length === 4 &&
-        b.values.every((x) => Number.isInteger(x) && x >= 0 && x <= 1000000),
-      "Enter up to 1,000 litres per field",
+      Number.isInteger(day) &&
+        day >= 1 &&
+        day <= days(m) &&
+        m + "-" + String(day).padStart(2, "0") <= today() &&
+        !unique.has(day),
+      "Invalid or duplicate delivery date.",
     );
-    const defaults = await rates();
-    const [a, buffalo, c, evening] = b.values;
-    await entries.updateOne(
-      query,
-      {
-        $set: { a, b: buffalo, c, d: evening },
-        $setOnInsert: {
-          ...key,
-          cprice: u.cow ?? defaults.cow,
-          bprice: u.buffalo ?? defaults.buffalo,
-        },
-      },
-      { upsert: true },
+    unique.add(day);
+    check(
+      values === null ||
+        (Array.isArray(values) &&
+          values.length === 4 &&
+          values.every((x) => Number.isInteger(x) && x >= 0 && x <= 1000000)),
+      "Use up to 1,000 litres and three decimal places.",
     );
   }
-  void push(
-    u.id,
-    "Your delivery record for " + d + " / " + m + " was updated.",
-  ).catch(() => console.warn("Notification unavailable"));
+  async function save(session) {
+    const options = session ? { session } : {};
+    const person = await customers.findOne({ _id: u.id }, options);
+    const defaults = await prices.findOne({ _id: "default" }, options);
+    const old = await entries.find({ uid: u.id, month: m }, options).toArray();
+    const records = old.map(
+      ({ uid, month, day, a, b, c, d, cprice, bprice }) => ({
+        uid,
+        month,
+        day,
+        a,
+        b,
+        c,
+        d,
+        cprice,
+        bprice,
+      }),
+    );
+    const cow = person.cow ?? defaults.cow,
+      buffalo = person.buffalo ?? defaults.buffalo;
+    check(
+      statement(person, m, records).hash === b.hash &&
+        b.cow === cow &&
+        b.buffalo === buffalo,
+      "This register or its rates changed. Reload before editing.",
+      409,
+    );
+    for (const { day, values } of b.changes) {
+      const key = { uid: u.id, month: m, day },
+        query = { _id: keyFor(key) };
+      if (values === null) await entries.deleteOne(query, options);
+      else {
+        const [a, b, c, d] = values;
+        await entries.updateOne(
+          query,
+          {
+            $set: { a, b, c, d },
+            $setOnInsert: { ...key, cprice: cow, bprice: buffalo },
+          },
+          { ...options, upsert: true },
+        );
+      }
+    }
+  }
+  if (demo) await save();
+  else
+    await store.client.withSession((session) =>
+      session.withTransaction(() => save(session), {
+        writeConcern: { w: "majority" },
+      }),
+    );
+  void push(u.id, "Your milk register for " + m + " was updated.").catch(() =>
+    console.warn("Push unavailable"),
+  );
   res.json({});
 });
 app.post("/api/sheets", async (req, res) => {
@@ -412,28 +536,12 @@ app.post("/api/send", async ({ body: b }, res) => {
     throw e;
   }
   if (!demo) {
-    const result = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      signal: AbortSignal.timeout(20000),
-      headers: {
-        "api-key": env.BREVO_API_KEY,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        sender: { name: "MilkBook", email: env.BREVO_SENDER },
-        to: [{ email: u.email }],
-        subject: "Milk bill for " + m + " | Rs. " + money(bill.amount),
-        textContent:
-          "Hello " +
-          u.name +
-          ",\n\nYour total milk bill for " +
-          m +
-          " is Rs. " +
-          money(bill.amount) +
-          ". Your full daily statement is attached.\n\nThank you,\nMilkBook",
-        attachment: [{ name: "MilkBook-" + m + ".pdf", content }],
-      }),
-    });
+    const result = await sendEmail(
+      u.email,
+      brand + " | " + m + " | ₹" + money(bill.amount),
+      billText(u, m, bill),
+      [{ name: "Brajwasi-Dairy-" + m + ".pdf", content }],
+    );
     if (!result.ok) {
       if (result.status >= 400 && result.status < 500)
         await mail.deleteOne({ _id: bill.hash });
@@ -453,6 +561,8 @@ app.post("/api/send", async ({ body: b }, res) => {
   res.json({});
 });
 app.use((e, req, res, next) => {
+  if (e.type === "entity.parse.failed" || e.type === "entity.too.large")
+    return res.status(400).json({ error: "Invalid request." });
   if (!e.status) console.error(e.code || e.name);
   res.status(e.status || 500).json({
     error: e.status
@@ -465,5 +575,5 @@ app.get("/health", async (req, res) => {
   res.json({ ok: true });
 });
 app.listen(env.PORT || 3000, demo ? "127.0.0.1" : env.HOST || "127.0.0.1", () =>
-  console.log("MilkBook http://localhost:" + (env.PORT || 3000)),
+  console.log("Brajwasi Dairy http://localhost:" + (env.PORT || 3000)),
 );

@@ -584,3 +584,184 @@ code {
 dialog > button {
   margin-top: 14px;
 }
+.register {
+  overflow: visible;
+}
+.register .ledger {
+  table-layout: fixed;
+}
+.register thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: 0 1px 3px #17374118;
+}
+.register th[rowspan]:first-child {
+  width: 10%;
+}
+.register th[rowspan]:last-child {
+  width: 19%;
+}
+.register td {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.register td:has(input) {
+  padding: 3px;
+}
+.register input {
+  width: 100%;
+  padding: 9px 2px;
+  text-align: center;
+  border-color: #dbe8e6;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.register input:focus {
+  outline: 2px solid var(--green);
+  background: #f1fffb;
+}
+.register input[aria-invalid="true"] {
+  background: #ffe7e2;
+}
+.changed {
+  background: #d9f6e8;
+}
+.savebar {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  box-shadow: 0 -4px 22px #19423412;
+  border: 1px solid var(--line);
+  padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 12px;
+  z-index: 2;
+}
+.savebar b {
+  font-size: 19px;
+}
+textarea {
+  font: inherit;
+  border: 1px solid #cbdad6;
+  resize: vertical;
+  padding: 14px;
+  border-radius: 10px;
+}
+article p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.title > div,
+.inline,
+.stack td,
+.stack td button,
+.stack td button div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 940px) {
+  .wrap {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 0;
+  }
+  .brand {
+    margin-right: auto;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+  }
+  nav button {
+    flex: 1;
+    padding: 9px 3px;
+  }
+}
+@media (max-width: 600px) {
+  .brand {
+    font-size: 19px;
+    gap: 6px;
+  }
+  .logo {
+    height: 34px;
+    width: 34px;
+  }
+  .wrap > .inline {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  .wrap > .inline button {
+    padding: 8px;
+  }
+  .wrap .identity {
+    gap: 2px !important;
+    padding: 0 !important;
+  }
+  .identity i {
+    display: none;
+  }
+  nav {
+    gap: 4px;
+  }
+  nav button {
+    flex-direction: column;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .stack td {
+    white-space: normal;
+  }
+  .stack tr {
+    gap: 0;
+  }
+  .stack td:last-child {
+    padding: 0;
+  }
+  .stack td button {
+    padding: 9px 5px;
+  }
+  .register input {
+    font-size: 16px;
+    padding: 11px 0;
+    letter-spacing: -0.6px;
+  }
+  .register td:has(input) {
+    padding: 2px 1px;
+  }
+  .register th {
+    font-size: 11px;
+    white-space: normal;
+  }
+  .register .ledger td {
+    padding-left: 1px;
+    padding-right: 1px;
+  }
+  .register .ledger td:last-child {
+    font-size: 11px;
+  }
+  .savebar {
+    padding: 10px;
+  }
+  .pad p {
+    font-size: 12px;
+  }
+  .login input,
+  dialog input,
+  textarea {
+    font-size: 16px;
+  }
+  .title p {
+    font-size: 13px;
+  }
+}
+@media (max-width: 350px) {
+  .brand {
+    font-size: 17px;
+  }
+  .stack td {
+    padding: 4px;
+  }
+  .stack td button i {
+    display: none;
+  }
+}
