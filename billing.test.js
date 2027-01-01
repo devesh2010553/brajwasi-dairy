@@ -30,6 +30,8 @@ test("Customer isolation, historical prices, individual PDF, duplicate send guar
   const book = async () =>
     (await call("book?month=" + month + "&id=u1")).json();
   const before = await book();
+  assert.equal((await call("brevo-check", "u0", {})).status, 403);
+  assert.equal((await call("brevo-check", "admin", {})).status, 200);
   for (const path of ["announce", "invite", "rates", "customer"])
     assert.equal((await call(path, "u0", {})).status, 403);
   const adminPage = await fetch(base + "adminbd");

@@ -58,3 +58,7 @@ Render supplies RENDER_EXTERNAL_URL for welcome emails. For a custom hostname or
 ## Sign-in diagnostics
 
 Check Render logs for the Firebase admin account verification result. If credential loading fails, check the secret file path, private key JSON and project_id against the public web config. The service account needs Firebase Auth permissions. For an unrecognized admin, compare ADMIN_UID with the Authentication user UID. The client retries a 401 once with a refreshed token. A 503 during verification indicates a server or provider problem. Never share credentials, authorization headers or reset URLs in diagnostic messages.
+
+## Brevo diagnostics
+
+In Admin → Bills, select Check Brevo to check the account and sender using read-only requests from the deployed server. This does not send email. Use the verified sender address alone, without its display name. A positive result cannot guarantee delivery. Check Transactional → Logs for the recipient and time before taking action on an uncertain send. Do not resend a bill that Brevo already accepted.

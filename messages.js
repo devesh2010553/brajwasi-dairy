@@ -1,3 +1,4 @@
+import { settings } from "./brevo.js";
 import { getAuth } from "firebase-admin/auth";
 import { money } from "./billing.js";
 export const brand = "Brajwasi Dairy";
@@ -36,15 +37,18 @@ export function billText(u, m, bill) {
   ].join("\n");
 }
 export async function email(to, subject, textContent, attachment) {
+  const { key, sender, error } = settings();
+  if (error) throw Error(error);
   return fetch("https://api.brevo.com/v3/smtp/email", {
+    redirect: "error",
     method: "POST",
     signal: AbortSignal.timeout(20000),
     headers: {
-      "api-key": process.env.BREVO_API_KEY,
+      "api-key": key,
       "content-type": "application/json",
     },
     body: JSON.stringify({
-      sender: { name: brand, email: process.env.BREVO_SENDER },
+      sender: { name: brand, email: sender },
       to: [{ email: to }],
       subject,
       textContent,

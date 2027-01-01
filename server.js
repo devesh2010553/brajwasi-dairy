@@ -1,3 +1,4 @@
+import { settings, diagnose, explanation } from "./brevo.js";
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -510,6 +511,13 @@ app.post("/api/sheets", async (req, res) => {
   }
   res.json({});
 });
+app.post("/api/brevo-check", occasional, async (req, res) => {
+  res.json({
+    message: demo
+      ? "Demo mode. No Brevo account was contacted."
+      : await diagnose(),
+  });
+});
 app.post("/api/send", async ({ body: b }, res) => {
   const m = month(b.month),
     u = await customer(b.id);
@@ -519,10 +527,10 @@ app.post("/api/send", async ({ body: b }, res) => {
     bill.hash === b.hash && bill.amount > 0,
     "Bill changed or empty. Refresh and review again.",
   );
-  check(
-    demo || (env.BREVO_API_KEY && env.BREVO_SENDER),
-    "Configure Brevo before sending.",
-  );
+  if (!demo) {
+    const { error } = settings();
+    check(!error, error);
+  }
   const content = (await pdf(u.name, m, bill)).toString("base64");
   try {
     await mail.insertOne({
@@ -537,20 +545,35 @@ app.post("/api/send", async ({ body: b }, res) => {
     throw e;
   }
   if (!demo) {
-    const result = await sendEmail(
-      u.email,
-      brand + " | " + m + " | ₹" + money(bill.amount),
-      billText(u, m, bill),
-      [{ name: "Brajwasi-Dairy-" + m + ".pdf", content }],
-    );
-    if (!result.ok) {
-      if (result.status >= 400 && result.status < 500)
-        await mail.deleteOne({ _id: bill.hash });
-      check(
-        false,
-        "Brevo rejected or could not confirm the email. Check your Brevo logs.",
+    const pending =
+      " Bill remains pending. Check Brevo transactional logs before retrying.";
+    let result;
+    try {
+      result = await sendEmail(
+        u.email,
+        brand + " | " + m + " | ₹" + money(bill.amount),
+        billText(u, m, bill),
+        [{ name: "Brajwasi-Dairy-" + m + ".pdf", content }],
       );
+    } catch {
+      check(false, "Brevo connection failed or timed out." + pending, 502);
     }
+    const body = await result.json().catch(() => null);
+    if (!result.ok) {
+      const rejected =
+        result.status >= 400 &&
+        result.status < 500 &&
+        ![408, 409].includes(result.status);
+      if (rejected) await mail.deleteOne({ _id: bill.hash, status: "Pending" });
+      const reason = explanation(result.status, body);
+      console.warn(reason);
+      check(false, reason + (rejected ? "" : pending), 502);
+    }
+    check(
+      typeof body?.messageId === "string" && body.messageId.length > 0,
+      "Brevo did not confirm acceptance." + pending,
+      502,
+    );
   }
   await mail.updateOne(
     { _id: bill.hash },
