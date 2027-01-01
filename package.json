@@ -13,8 +13,10 @@
     "express-rate-limit": "^8.7.6",
     "firebase": "^13.5.1",
     "firebase-admin": "^14.7.0",
+    "google-auth-library": "^11.4.1",
     "helmet": "^9.0.0",
     "lucide-static": "^1.98.0",
+    "mongodb": "^8.0.0",
     "pdfkit": "^0.21.0"
   }
 }

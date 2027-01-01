@@ -102,7 +102,7 @@ function overview() {
   const bills = tab === "Bills",
     users = data.users,
     total = (k) => users.reduce((s, u) => s + u[k], 0);
-  return `<div class="title"><div><h1>${bills ? "Monthly bills" : "Customers"}</h1><p>${bills ? "Review statements and send individual emails." : "Manage deliveries and monthly milk records."}</p></div><div class="inline">${picker()}${bills ? btn("bulk", "Send bills to everyone", "send", "primary") : btn("new", "Add customer", "plus", "primary")}</div></div>
+  return `<div class="title"><div><h1>${bills ? "Monthly bills" : "Customers"}</h1><p>${bills ? "Review statements and send individual emails." : "Manage deliveries and monthly milk records."}</p></div><div class="inline">${picker()}${bills ? btn("sheets", "Export to Sheets", "sheet") + btn("bulk", "Send bills to everyone", "send", "primary") : btn("new", "Add customer", "plus", "primary")}</div></div>
  <div class="grid">${bills ? stat("mail", "Ready to send", users.filter(ready).length) : stat("users", "Customers", users.length)}${stat("milk", "Milk delivered", liters(total("cow") + total("buffalo")), "blue")}${stat("indian-rupee", "Total billed", money(total("amount")), "gold")}</div>
  <div class="panel"><div class="row pad"><h2>${labelMonth()} · ${bills ? "Statements" : "Delivery register"}</h2><input type="search" placeholder="Search customers" class="search"></div>
  <div class="scroll"><table class="stack"><thead><tr><th>Customer</th><th>${bills ? "Milk" : "Cow"}</th><th>${bills ? "Email status" : "Buffalo"}</th><th>Bill total</th><th>Actions</th></tr></thead><tbody>
@@ -311,6 +311,19 @@ async function action(a, id) {
       });
       modal.close();
       return load();
+    }
+    case "sheets": {
+      if (cfg.demo) return notify("Google Sheets export requires live mode.");
+      if (
+        !confirm(
+          "Export all customer names, emails, daily entries, rates and totals to the configured private spreadsheet? This replaces columns A–J in MilkBook " +
+            month +
+            ".",
+        )
+      )
+        return;
+      await api("sheets", { month });
+      return notify("Monthly ledger exported to Google Sheets.");
     }
     case "bulk":
       return review(data.users.filter(ready));

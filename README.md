@@ -1,6 +1,6 @@
 # MilkBook
 
-A single-dairy ledger for monthly billing in India. Node.js 24 LTS, Express, SQLite, Firebase Authentication and Cloud Messaging, PDFKit and Brevo. Run one server process with durable local storage.
+A single-dairy ledger for monthly billing in India. Node.js 24 LTS, Express, MongoDB, Firebase Authentication and Cloud Messaging, PDFKit and Brevo. Production uses an external MongoDB database. Demo data stays in memory.
 
 ## Try it locally on Windows or Linux
 
@@ -21,7 +21,22 @@ Visit http://localhost:3000. Select a customer, record litres and open the custo
 3. Supply Firebase Admin credentials via Application Default Credentials or a service account JSON file outside the project. For a file, set GOOGLE_APPLICATION_CREDENTIALS to its absolute path. Restrict access to the app service user. Never put the private key in the public directory or Git. For managed identity remove that variable.
 4. Generate a Web Push certificate key pair in Firebase Cloud Messaging. Set VAPID_PUBLIC_KEY to the public key and enable the FCM Registration API if required. Customers can tap the bell on HTTPS to opt in. Entry changes and bill sends trigger best-effort notifications. Use a personal device and sign out before sharing it.
 5. Verify a sender in Brevo. Set BREVO_SENDER to that address and BREVO_API_KEY to a transactional API key. Use a test customer you control for the first live send. Password reset links are sent by Firebase.
-6. Set DB_PATH to an absolute writable path on a persistent disk, outside public and the source tree. Run npm start from the project root. Place an HTTPS reverse proxy in front of 127.0.0.1:3000. Use a process manager, restrict file permissions, and back up the SQLite database with its online backup utility. The default request limit is shared per connection IP, including a reverse proxy. Adjust it for expected traffic. Do not run on ephemeral disk hosting or GitHub Pages.
+6. Create a MongoDB Atlas cluster. Grant a dedicated database user readWrite on brajwasi_dairy only. Allow the Render service outbound IP ranges in Atlas Network Access. Copy the driver connection string and include the database name before the query string. URL-encode special characters in credentials. Never expose the URI in frontend JavaScript or Git.
+7. Set MONGODB_URI to mongodb+srv://USER:PASSWORD@CLUSTER/brajwasi_dairy?retryWrites=true&w=majority locally or in Render. Start with npm start. Keep separate backups and test restoration. Render restarts do not erase Atlas data. Database deletion or loss of access can still disrupt service.
+8. For Google Sheets enable the Google Sheets API in the service account project. Create a dedicated restricted spreadsheet and give the service account client_email Editor access. Set GOOGLE_SHEET_ID to the portion between /d/ and /edit in the URL. The existing GOOGLE_APPLICATION_CREDENTIALS file is reused. No Google Docs API, extra key or SMTP credential is needed.
+9. On Render select Node web service, branch main, root blank, npm ci, npm start, NODE_VERSION=24.24.0, NODE_ENV=production, HOST=0.0.0.0, default PORT, health path /health. Upload the secret file firebase-admin.json and set GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/firebase-admin.json. Use the remaining keys in .env.example. No disk or DB_PATH is required.
+
+## Moving existing SQLite data
+
+Before changing deployment or environment settings, stop entries and save a consistent SQLite backup using SQLite's .backup command. Keep the original Firebase project and preserve the old backup. Prior to starting the new app, configure a fresh empty Atlas database in .env, run npm ci and then run
+
+`node --env-file=.env import-sqlite.js /path/to/backup.sqlite`
+
+The importer uses a MongoDB transaction and refuses a nonempty destination. Review record counts and verify a previous bill before resuming. Skip this step for a new dairy.
+
+## Export to Google Sheets
+
+Admin → Bills → select month → Export to Sheets. Confirm to replace columns A through J in the dedicated MilkBook YYYY-MM tab. Other months stay separate. Includes names, email addresses, monthly totals, email status, daily quantities and rates. Keep the spreadsheet private. This is a manual, one-way report. Edits in Sheets do not affect MongoDB. No customer logins, device tokens or passwords are exported. Re-export after corrections.
 
 ## Daily use
 
@@ -29,17 +44,5 @@ Visit http://localhost:3000. Select a customer, record litres and open the custo
 - Pricing sets default rates. A blank customer rate follows the default. Entries store integer millilitres and paise per litre. Each day rounds to the nearest paise. Rates are captured on first save, including when adding a past date. Editing quantities keeps the saved rates. To correct a rate, review the original entry, remove the day and re-enter it at the correct rate.
 - Enter 0.5 for 500 mL. A blank day has no entry. Save zeros to record no delivery. Select a name to see the full calendar, then a day for details. Dates follow India time. PDF names use Latin characters. Use a transliterated name for the PDF.
 - At month end choose the month in Bills, review PDFs and select Send or Send bills to everyone. Keep the tab open. Each request uses one recipient and one PDF. Empty and already submitted statements are skipped. Edits create a new bill version. Sent means Brevo accepted the request. Check Brevo logs for actual delivery.
-- If the server loses contact during a send, Pending prevents automatic duplicate emails. Check Brevo's logs before a database operator marks that exact mail hash Sent or deletes its Pending record for a confirmed failed send. Resuming a batch skips sent and pending bills.
+- If the server loses contact during a send, Pending prevents automatic duplicate emails. Check Brevo's logs before a database operator marks that exact mail document by _id Sent or deletes its Pending record for a confirmed failed send. Resuming a batch skips sent and pending bills.
 - Test with two separate customer accounts before going live. Verify Google and password reset, customer isolation, a sample email attachment, background alerts and backups.
-
-## Private GitHub repository
-
-With GitHub CLI installed and signed in, run the following from the extracted directory before adding any credentials. Review git status before committing.
-
-```sh
-git init -b main
-git add .
-git status
-git commit -m "Build MilkBook dairy ledger"
-gh repo create MilkBook --private --source=. --remote=origin --push
-```
