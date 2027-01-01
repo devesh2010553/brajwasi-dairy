@@ -2,6 +2,37 @@ import { readFileSync, existsSync } from "node:fs";
 import { initializeApp, cert, applicationDefault } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 
+export function readServiceAccount(value, projectId) {
+  const input = value.trim();
+  let account;
+  try {
+    const text = input.startsWith("{") ? input : readFileSync(input, "utf8");
+    account = JSON.parse(text.trim());
+  } catch {
+    throw Error(
+      "GOOGLE_APPLICATION_CREDENTIALS must be a complete service account JSON object or a readable JSON file path.",
+    );
+  }
+  if (
+    account?.type !== "service_account" ||
+    typeof account.client_email !== "string" ||
+    typeof account.private_key !== "string"
+  )
+    throw Error(
+      "Use the Firebase Admin service account JSON in GOOGLE_APPLICATION_CREDENTIALS.",
+    );
+  if (account.project_id !== projectId)
+    throw Error(
+      "Firebase service account and web config belong to different projects.",
+    );
+  return {
+    type: "service_account",
+    project_id: account.project_id,
+    client_email: account.client_email,
+    private_key: account.private_key.replaceAll("\\n", "\n"),
+  };
+}
+
 export function configureFirebase(env) {
   const raw = JSON.parse(env.FIREBASE_WEB_CONFIG || "{}");
   const config = {};
@@ -23,26 +54,14 @@ export function configureFirebase(env) {
     !config.authDomain
   )
     throw Error("Check ADMIN_UID and FIREBASE_WEB_CONFIG.");
-  const path =
+  const source =
     env.GOOGLE_APPLICATION_CREDENTIALS?.trim() ||
     (existsSync("/etc/secrets/firebase-admin.json")
       ? "/etc/secrets/firebase-admin.json"
       : "");
-  let credential;
-  if (path) {
-    env.GOOGLE_APPLICATION_CREDENTIALS = path;
-    let account;
-    try {
-      account = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      throw Error(
-        "Cannot read GOOGLE_APPLICATION_CREDENTIALS. Check the Render secret file path and JSON.",
-      );
-    }
-    if (account.project_id !== config.projectId)
-      throw Error(
-        "Firebase service account and web config belong to different projects.",
-      );
+  let credential, account;
+  if (source) {
+    account = readServiceAccount(source, config.projectId);
     try {
       credential = cert(account);
     } catch {
@@ -52,7 +71,7 @@ export function configureFirebase(env) {
     }
   } else credential = applicationDefault();
   initializeApp({ projectId: config.projectId, credential });
-  return config;
+  return { config, account };
 }
 export async function verifySession(
   header,

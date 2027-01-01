@@ -1,8 +1,21 @@
-import { GoogleAuth } from "google-auth-library";
+import { GoogleAuth, JWT } from "google-auth-library";
 import { randomInt } from "node:crypto";
-const auth = new GoogleAuth({
-  scopes: ["https://www.googleapis.com/auth/spreadsheets"],
-});
+let auth;
+export function configureSheets(account) {
+  const scopes = ["https://www.googleapis.com/auth/spreadsheets"];
+  auth = new GoogleAuth({
+    authClient: account
+      ? new JWT({
+          email: account.client_email,
+          key: account.private_key,
+          scopes,
+        })
+      : undefined,
+    projectId: account?.project_id,
+    scopes,
+  });
+  return auth;
+}
 export function sheetRequests(month, users, existing) {
   const title = "MilkBook " + month;
   const sheetId = existing?.sheetId ?? randomInt(1, 2147483647);

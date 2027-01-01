@@ -2,7 +2,7 @@ import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { connect, demoDatabase, keyFor } from "./storage.js";
-import { exportMonth } from "./sheets.js";
+import { exportMonth, configureSheets } from "./sheets.js";
 import { randomBytes, createHash } from "node:crypto";
 import { configureFirebase, verifySession } from "./identity.js";
 import { brand, billText, email as sendEmail, invite } from "./messages.js";
@@ -14,7 +14,8 @@ import { calculate, days, pdf, money } from "./billing.js";
 const env = process.env,
   demo = process.argv.includes("--demo"),
   app = express();
-const config = demo ? {} : configureFirebase(env);
+const { config, account } = demo ? { config: {} } : configureFirebase(env);
+if (!demo) configureSheets(account);
 if (!demo) {
   getAuth()
     .getUser(env.ADMIN_UID.trim())
