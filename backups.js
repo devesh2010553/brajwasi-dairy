@@ -2,7 +2,7 @@ import { v2 as cloudinary } from "cloudinary";
 import { createHash, randomUUID } from "node:crypto";
 import { ZipFile } from "yazl";
 import { pdf, days } from "./billing.js";
-import { exportMonth } from "./sheets.js";
+import { exportMonth, sheetIssue } from "./sheets.js";
 
 export const indiaDate = (now = Date.now()) =>
   new Date(now + 19800000).toISOString().slice(0, 10);
@@ -104,12 +104,18 @@ export function sheetBackups({
       const users = await statements(m);
       await write(sheetId, m, users);
       await jobs.updateOne(match, {
-        $set: { pending: false, syncedAt: new Date(), failed: false },
+        $set: {
+          pending: false,
+          syncedAt: new Date(),
+          failed: false,
+          issue: null,
+        },
       });
       return true;
-    } catch {
-      console.warn("Google Sheets sync pending for", m);
-      await jobs.updateOne(match, { $set: { failed: true } });
+    } catch (error) {
+      const issue = sheetIssue(error);
+      console.warn("Google Sheets sync pending for", m, issue);
+      await jobs.updateOne(match, { $set: { failed: true, issue } });
       return false;
     }
   }
@@ -145,6 +151,13 @@ export function sheetBackups({
             : job?.syncedAt
               ? "Synced"
               : "No sync yet",
+      issue: demo
+        ? null
+        : !enabled
+          ? "Set GOOGLE_SHEET_ID to the spreadsheet ID only."
+          : job?.failed
+            ? job.issue
+            : null,
       syncedAt: job?.syncedAt,
       final: job?.final,
     };

@@ -159,3 +159,32 @@ export async function exportMonth(
     timeout: 60000,
   });
 }
+
+// Never expose provider response bodies, signed requests or tokens in logs or in the admin page.
+export function sheetIssue(error) {
+  const status = Number(error?.response?.status || error?.code);
+  const raw = error?.response?.data?.error;
+  const reason = String(
+    raw?.details?.[0]?.reason || raw?.errors?.[0]?.reason || "",
+  );
+  const text = reason + " " + String(raw?.message || error?.message || "");
+  if (
+    /SERVICE_DISABLED|accessNotConfigured|has not been used|api.*disabled/i.test(
+      text,
+    )
+  )
+    return "Enable the Google Sheets API in the Firebase service account project, then retry.";
+  if (status === 429 || /quota|rateLimit/i.test(text))
+    return "Sheets quota reached. Sync will retry automatically.";
+  if (status === 401 || /invalid_grant|invalid_client|invalid jwt/i.test(text))
+    return "Check the Firebase service account credentials on the server.";
+  if (status === 403 || /PERMISSION_DENIED/i.test(text))
+    return "Sheets denied access. Share the spreadsheet with the service account as Editor and check protected ranges.";
+  if (status === 404)
+    return "Spreadsheet unavailable. Check GOOGLE_SHEET_ID and grant the service account Editor access.";
+  if (status === 400)
+    return "Sheets rejected the request. Check the destination tab, spreadsheet limits and formatting.";
+  if (status >= 500 || /timeout|network|ECONN/i.test(text))
+    return "Google Sheets is temporarily unreachable. Sync will retry.";
+  return "Could not complete Sheets sync. Check service account access, API activation and the spreadsheet ID.";
+}

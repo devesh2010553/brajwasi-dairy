@@ -115,6 +115,8 @@ test("Customer isolation, historical prices, individual PDF, duplicate send guar
   assert.match(await adminPage.text(), /admin.webmanifest/);
   for (const key of ["admin", "dairy"]) {
     const manifest = await (await fetch(base + key + ".webmanifest")).json();
+    assert.ok(manifest.icons.some((i) => i.purpose === "maskable"));
+    assert.ok(manifest.icons.every((i) => i.src.startsWith("/cow-")));
     assert.equal(manifest.start_url, key === "admin" ? "/adminbd" : "/");
     for (const icon of manifest.icons) {
       const png = Buffer.from(

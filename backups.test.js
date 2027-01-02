@@ -103,3 +103,28 @@ test("Cloudinary uploads use private raw PDFs with no customer information in th
     "brajwasi-dairy/bills/2027-01/testhash.pdf",
   );
 });
+
+import { sheetIssue } from "./sheets.js";
+test("Sheets failures distinguish API activation from missing sharing and hide sensitive details", async () => {
+  const err = {
+    response: {
+      status: 403,
+      data: { error: { message: "forbidden secret-token" } },
+    },
+  };
+  assert.match(sheetIssue(err), /Editor/);
+  assert.doesNotMatch(sheetIssue(err), /secret-token/);
+  const b = sheetBackups({
+    db: demoDatabase(),
+    sheetId: "test",
+    statements: async () => [user],
+    write: async () => {
+      throw err;
+    },
+  });
+  await b.queue(january);
+  await b.sync(january);
+  assert.match((await b.status(january)).issue, /Editor/);
+  err.response.data.error.details = [{ reason: "SERVICE_DISABLED" }];
+  assert.match(sheetIssue(err), /Enable the Google Sheets API/);
+});

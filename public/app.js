@@ -29,7 +29,7 @@ const money = (p) =>
 const liters = (n) => n / 1000 + " L";
 const brand =
   '<div class="brand"><span class="logo">' +
-  icon("milk") +
+  '<img src="/brajwasi-dairy.svg" alt="" width="42" height="42">' +
   "</span>Brajwasi Dairy</div>";
 const labelMonth = () =>
   new Date(month + "-01T00:00:00").toLocaleDateString("en-IN", {
@@ -492,6 +492,8 @@ function backupPage() {
  <div class="backgrid">
  <article class="panel pad"><div class="row"><span class="badge">${icon("sheet")}</span><span class="chip ${s.state === "Synced" ? "good" : ""}">${esc(s.state)}</span></div><h2>Google Sheets</h2>
  <p>MilkBook ${month} updates automatically after a save. ${syncTime ? "Last sync " + esc(syncTime) + " IST." : ""}</p>
+ ${s.issue ? '<p class="error">' + esc(s.issue) + "</p>" : ""}
+ ${b.serviceEmail ? '<details class="access" ' + (s.issue ? "open" : "") + "><summary>Google Sheets access</summary><p>Share a private spreadsheet with this service account as Editor. Everyone with access can see all customer bills.</p><code>" + esc(b.serviceEmail) + "</code>" + (b.sheetId ? '<a href="https://docs.google.com/spreadsheets/d/' + encodeURIComponent(b.sheetId) + '/edit" target="_blank" rel="noopener noreferrer">Open spreadsheet</a>' : "") + "</details>" : ""}
  ${s.final ? "<small>Last month-end copy · " + esc(s.final) + "</small>" : ""}
  <div class="inline">${btn("sheets", "Sync now", "refresh-cw")}${btn("refresh", "Refresh status")}</div></article>
  <article class="panel pad"><div class="row"><span class="badge blue">${icon("cloud-upload")}</span><span class="chip">${count} / ${users.length} saved</span></div><h2>Cloudinary</h2><p>${cfg.demo ? "Demo mode simulates private uploads." : b.cloud ? "Save a private PDF for each customer. Unchanged copies are skipped." : "Add your Cloudinary credentials on the server to enable private PDF backups."}</p>
@@ -637,7 +639,12 @@ async function action(a, id) {
         )
       )
         return;
-      await api("sheets", { month });
+      try {
+        await api("sheets", { month });
+      } catch (e) {
+        await load();
+        return popup("Google Sheets", "<p>" + esc(e.message) + "</p>");
+      }
       await load();
       return notify("Monthly ledger exported to Google Sheets.");
     }

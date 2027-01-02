@@ -12,7 +12,7 @@ import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { connect, demoDatabase, keyFor } from "./storage.js";
-import { configureSheets } from "./sheets.js";
+import { configureSheets, sheetIssue } from "./sheets.js";
 import { randomBytes, createHash } from "node:crypto";
 import { configureFirebase, verifySession } from "./identity.js";
 import { brand, billText, email as sendEmail, invite } from "./messages.js";
@@ -61,7 +61,7 @@ const today = indiaDate;
 const backups = sheetBackups({
   db,
   statements,
-  sheetId: env.GOOGLE_SHEET_ID,
+  sheetId: env.GOOGLE_SHEET_ID?.trim(),
   demo,
 });
 const cloud = cloudSettings(env),
@@ -156,6 +156,7 @@ async function push(uid, body) {
         await getMessaging().send({
           token,
           notification: { title: brand, body },
+          webpush: { notification: { icon: "/cow-192.png" } },
         });
       } catch (e) {
         if (e.code === "messaging/registration-token-not-registered")
@@ -263,6 +264,8 @@ app.get("/api/book", async (req, res) => {
   const summary = req.admin
     ? {
         sheets: await backups.status(m),
+        serviceEmail: account?.client_email,
+        sheetId: backups.enabled ? env.GOOGLE_SHEET_ID.trim() : undefined,
         version: version(users),
         canFinalize: canFinalize(m),
         cloud: !!cloud && !demo,
@@ -530,11 +533,14 @@ app.post("/api/sheets", async (req, res) => {
   const m = month(req.body.month);
   check(backups.enabled, "Set GOOGLE_SHEET_ID to enable Sheets export.");
   await backups.queue(m);
-  check(
-    await backups.sync(m),
-    "Saved in MongoDB. Sheets sync will retry. Check Sheets access and quotas.",
-    502,
-  );
+  if (!(await backups.sync(m))) {
+    const status = await backups.status(m);
+    check(
+      false,
+      "MongoDB is unchanged. " + (status.issue || "Sheets sync will retry."),
+      502,
+    );
+  }
   res.json({});
 });
 app.post("/api/finalize", async (req, res) => {
@@ -552,10 +558,11 @@ app.post("/api/finalize", async (req, res) => {
   try {
     const title = await backups.finalize(m, users);
     res.json({ title });
-  } catch {
+  } catch (error) {
     check(
       false,
-      "Final Google Sheet could not be saved. No batch emails were sent. Check GOOGLE_SHEET_ID and editor access.",
+      "No batch emails were sent. " +
+        (backups.enabled ? sheetIssue(error) : "Check GOOGLE_SHEET_ID."),
       502,
     );
   }

@@ -71,3 +71,9 @@ Check Render logs for the Firebase admin account verification result. If credent
 ## Brevo diagnostics
 
 In Admin → Bills, select Check Brevo to check the account and sender using read-only requests from the deployed server. This does not send email. Use the verified sender address alone, without its display name. A positive result cannot guarantee delivery. Check Transactional → Logs for the recipient and time before taking action on an uncertain send. Do not resend a bill that Brevo already accepted.
+
+## Google Sheets troubleshooting
+
+Admin → Backup → Google Sheets access shows the service account address for deployments using Firebase Admin JSON. Share a restricted spreadsheet with that address as Editor. Anyone with spreadsheet access can see every customer's ledger. Enable the Sheets API in the same project. Leave Sheet1 alone. Sync now writes the selected month. Refresh status only checks the result. If the Sheets destination changes, use Sync now for each previously synced historical month you want to copy.
+
+The app logo SVG embeds the supplied WebP. The manifests use square PNG versions and a separate padded maskable icon.
