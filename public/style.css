@@ -862,3 +862,31 @@ article p {
   font-size: 12px;
   user-select: all;
 }
+.drive {
+  margin-bottom: 20px;
+  display: grid;
+  gap: 12px;
+}
+.drive p {
+  margin: 0;
+}
+.drive a {
+  font-weight: 750;
+  color: var(--green);
+  text-decoration: none;
+}
+.drive .row,
+.drive .inline {
+  flex-wrap: wrap;
+}
+.drive small,
+.drive b {
+  overflow-wrap: anywhere;
+}
+.drivefile {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.drivefile:last-child {
+  border: 0;
+}

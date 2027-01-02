@@ -77,3 +77,28 @@ In Admin → Bills, select Check Brevo to check the account and sender using rea
 Admin → Backup → Google Sheets access shows the service account address for deployments using Firebase Admin JSON. Share a restricted spreadsheet with that address as Editor. Anyone with spreadsheet access can see every customer's ledger. Enable the Sheets API in the same project. Leave Sheet1 alone. Sync now writes the selected month. Refresh status only checks the result. If the Sheets destination changes, use Sync now for each previously synced historical month you want to copy.
 
 The app logo SVG embeds the supplied WebP. The manifests use square PNG versions and a separate padded maskable icon.
+
+## Individual Google workbooks
+
+The master Google Sheet still uses the existing service account. For private customer spreadsheets the owner connects Google Drive separately. Keep the master restricted to trusted administrators and the service account. Review existing shares yourself. The app does not remove them.
+
+### One-time setup
+
+1. Enable the Google Drive API and Google Sheets API in the same Google Cloud project. Open Google Auth Platform and set the branding and audience. For a personal Gmail account choose External. During testing add the dairy owner's email as a test user. External Testing grants for Drive can expire in seven days. For ongoing sync use In production and follow Google's consent requirements.
+2. In Data Access use openid, email and https://www.googleapis.com/auth/drive.file. In Clients create a Web application client. Use the exact authorized redirect URI https://brajwasidairy.onrender.com/adminbd with no trailing slash. For a custom domain use its HTTPS origin followed by /adminbd. Leave Firebase login settings unchanged.
+3. Add DRIVE_CLIENT_ID and DRIVE_CLIENT_SECRET from that client as private Render environment variables. Generate DRIVE_TOKEN_KEY once with Render's secret generator or run the following locally and copy only the resulting value.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+4. Keep the key private and stable. It protects the Google refresh token stored in MongoDB. Keep GOOGLE_SHEET_ID and GOOGLE_APPLICATION_CREDENTIALS unchanged. APP_URL should be the HTTPS origin without /adminbd or a query. If omitted, the service uses RENDER_EXTERNAL_URL. Use one running app instance with this database. Redeploy with npm ci and npm start.
+5. In a regular browser sign in as admin at /adminbd. Go to Backup → Customer workbooks → Connect Google Drive and approve the dairy owner's account. Use this same account for reconnections. The app creates the private Brajwasi Dairy folder and spreadsheets in that account's My Drive. No folder ID or manual tab names are required.
+
+### Using the workbooks
+
+- The first connection queues all customers for the current month and earlier months containing deliveries in MongoDB. New customers get a file automatically. The short suffix distinguishes customers with identical names.
+- Each new month gets a tab when the worker next runs in India time. On sleeping hosts this may be after the next visit. Changes queue the affected customer and month. Sync runs in batches and retries failures. Use Refresh status to check progress. Sync workbooks queues the selected month for all customers, including those with blank records.
+- Open a file and compare a known day and the monthly total with the app. The Google copy is one-way. Edit deliveries in the app. Renaming tabs or editing generated cells can cause duplicates or lost manual edits.
+- Invite viewer sends a Google invitation to the customer's registered address after confirmation. This gives read access to all past and future months in that file. Verify the address first. Never share the parent folder. Manage or revoke existing access in Drive. Unexpected sharing blocks further writes when detected. Restore deleted files from Drive trash and retry sync.
+- To disconnect, revoke the Google authorization in the owner's Google account and remove the three DRIVE variables from Render. Existing spreadsheets and their sharing permissions remain in Drive.

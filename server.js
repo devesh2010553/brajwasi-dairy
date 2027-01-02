@@ -1,3 +1,4 @@
+import { workbooks } from "./workbooks.js";
 import {
   indiaDate,
   canFinalize,
@@ -64,6 +65,24 @@ const backups = sheetBackups({
   sheetId: env.GOOGLE_SHEET_ID?.trim(),
   demo,
 });
+const books = workbooks({
+  db,
+  env,
+  demo,
+  statements,
+  projectId: config.projectId,
+});
+if (books.configured) {
+  await db
+    .collection("driveJobs")
+    .createIndex({ pending: 1, next: 1, month: -1 });
+  await db.collection("driveJobs").createIndex({ month: 1 });
+  await db
+    .collection("driveFiles")
+    .createIndex({ fileId: 1 }, { unique: true });
+  books.kick();
+  setInterval(books.kick, 30000).unref();
+}
 const cloud = cloudSettings(env),
   archives = db.collection("pdfArchives");
 if (!demo) await archives.createIndex({ month: 1 });
@@ -264,6 +283,7 @@ app.get("/api/book", async (req, res) => {
   const summary = req.admin
     ? {
         sheets: await backups.status(m),
+        drive: await books.status(m),
         serviceEmail: account?.client_email,
         sheetId: backups.enabled ? env.GOOGLE_SHEET_ID.trim() : undefined,
         version: version(users),
@@ -349,6 +369,7 @@ app.post(
         { _id: b.id },
         { $set: { name: b.name.trim(), phone: b.phone, cow: c, buffalo: f } },
       );
+      await refreshCustomer(b.id);
       return res.json({});
     }
     check(
@@ -397,15 +418,44 @@ app.post(
         await getAuth().deleteUser(id);
       throw e;
     }
+    await refreshCustomer(id);
     const invited = !demo && (await invite({ email, id }));
     res.json({ id, invited, ...(!invited ? { password } : {}) });
   },
 );
+async function refreshCustomer(uid) {
+  const m = today().slice(0, 7);
+  try {
+    await backups.queue(m);
+    backups.schedule(m);
+    await books.queue(uid, m);
+    books.kick();
+  } catch {
+    console.warn("Customer sync deferred. Use Backup to retry.");
+  }
+}
 const occasional = rateLimit({
   windowMs: 60000,
   limit: 10,
   keyGenerator: (req) => req.uid,
   message: { error: "Please wait before sending more messages." },
+});
+app.post("/api/drive/start", occasional, async (req, res) =>
+  res.json(await books.begin()),
+);
+app.post("/api/drive/finish", occasional, async (req, res) => {
+  await books.finish(req.body);
+  res.json({});
+});
+app.post("/api/drive/sync", occasional, async (req, res) => {
+  const m = month(req.body.month);
+  check(m <= today().slice(0, 7));
+  await books.sync(m);
+  res.json({});
+});
+app.post("/api/drive/share", occasional, async (req, res) => {
+  await books.share(req.body.id);
+  res.json({});
 });
 app.post("/api/invite", occasional, async (req, res) => {
   const user = await customer(req.body.id);
@@ -515,6 +565,7 @@ app.post("/api/month", async ({ body: b }, res) => {
       }
     }
     await backups.queue(m, options);
+    await books.queue(u.id, m, options);
   }
   if (demo) await save();
   else
@@ -524,6 +575,7 @@ app.post("/api/month", async ({ body: b }, res) => {
       }),
     );
   backups.schedule(m);
+  books.kick();
   void push(u.id, "Your milk register for " + m + " was updated.").catch(() =>
     console.warn("Push unavailable"),
   );

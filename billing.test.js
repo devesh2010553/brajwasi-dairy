@@ -32,7 +32,14 @@ test("Customer isolation, historical prices, individual PDF, duplicate send guar
   const before = await book();
   assert.equal(before.backup, undefined);
   assert.equal((await call("archive.zip?month=" + month)).status, 403);
-  for (const name of ["cloud", "finalize"])
+  for (const name of [
+    "cloud",
+    "finalize",
+    "drive/start",
+    "drive/finish",
+    "drive/sync",
+    "drive/share",
+  ])
     assert.equal((await call(name, "u0", { month })).status, 403);
   const jan = "2025-01",
     feb = "2025-02";

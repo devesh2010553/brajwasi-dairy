@@ -479,6 +479,56 @@ document.addEventListener("change", (e) => {
       .finally(() => (main.inert = false));
   }
 });
+function workbookCard(drive, users) {
+  const intro =
+    "<h2>Customer workbooks</h2><p>One private Google spreadsheet per customer, with a separate tab for each month. Only share individual files.</p>";
+  if (!drive?.configured)
+    return `<article class="panel pad drive">${intro}<details class="access"><summary>Set up Google Drive</summary><p>${cfg.demo ? "Demo mode does not access Google Drive." : "Set DRIVE_CLIENT_ID, DRIVE_CLIENT_SECRET and DRIVE_TOKEN_KEY on the server, then redeploy. Add the following redirect URI to the Google web client."}</p><code>${esc(location.origin)}/adminbd</code></details></article>`;
+  if (!drive.connected)
+    return `<article class="panel pad drive">${intro}<p>Connect the dairy owner's Google account. This creates a private folder and imports earlier delivery months.</p>${btn("driveStart", "Connect Google Drive", "folder-plus", "primary")}</article>`;
+  const byUser = new Map(drive.records.map((f) => [f.id, f]));
+  const link = (href, label) =>
+    `<a target="_blank" rel="noopener noreferrer" href="${href}">${label} ↗</a>`;
+  return `<article class="panel pad drive">${intro}<div class="row"><small>${esc(drive.email)} · ${drive.pending} pending for ${labelMonth()}</small>${drive.folder ? link("https://drive.google.com/drive/folders/" + encodeURIComponent(drive.folder), "Open folder") : ""}</div>
+ ${drive.issue || drive.warning ? '<p class="error">' + esc(drive.issue || drive.warning) + "</p>" : ""}
+ <div class="inline">${btn("driveSync", "Sync workbooks", "refresh-cw", "primary")}${btn("refresh", "Refresh status")}${btn("driveStart", "Reconnect")}</div>
+ <details class="access"><summary>View workbooks and sharing</summary>
+ ${users
+   .map((u) => {
+     const f = byUser.get(u.id);
+     return `<div class="row drivefile"><div><b>${esc(u.name)}</b><small>${esc(u.email)}</small><small>${esc(f?.issue || (f?.synced ? "Synced" : "Waiting for sync"))}</small></div><div class="inline">${f ? link("https://docs.google.com/spreadsheets/d/" + encodeURIComponent(f.fileId) + "/edit", "Open") : ""}${f?.shared ? "<small>Viewer invited</small>" : f?.synced ? btn("shareBook", "Invite viewer", "user-plus", "", u.id) : ""}</div></div>`;
+   })
+   .join("")}</details></article>`;
+}
+let driveReturn;
+function readDriveReturn() {
+  const p = new URLSearchParams(location.search);
+  if (!adminPath || !p.has("state")) return;
+  history.replaceState(null, "", "/adminbd");
+  const state = sessionStorage.getItem("dairyDriveState");
+  sessionStorage.removeItem("dairyDriveState");
+  driveReturn =
+    state && state === p.get("state") && p.get("code")
+      ? { state, code: p.get("code") }
+      : { cancelled: true };
+}
+async function afterLogin() {
+  if (!driveReturn || !data?.admin) return promptPush();
+  const result = driveReturn;
+  driveReturn = null;
+  tab = "Backup";
+  render();
+  if (result.cancelled)
+    return notify("Drive connection cancelled. Start again from Backup.");
+  try {
+    await api("drive/finish", result);
+    await load();
+    notify("Drive connected. Workbook creation is queued.");
+  } catch (e) {
+    popup("Drive connection", "<p>" + esc(e.message) + "</p>");
+  }
+}
+
 function backupPage() {
   const b = data.backup,
     s = b.sheets,
@@ -489,7 +539,7 @@ function backupPage() {
     ? new Date(s.syncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
     : null;
   return `<div class="title"><div><h1>Backup</h1><p>${labelMonth()} · ${users.length} customer bills</p></div>${picker()}</div>
- <div class="backgrid">
+ ${workbookCard(b.drive, users)}<div class="backgrid">
  <article class="panel pad"><div class="row"><span class="badge">${icon("sheet")}</span><span class="chip ${s.state === "Synced" ? "good" : ""}">${esc(s.state)}</span></div><h2>Google Sheets</h2>
  <p>MilkBook ${month} updates automatically after a save. ${syncTime ? "Last sync " + esc(syncTime) + " IST." : ""}</p>
  ${s.issue ? '<p class="error">' + esc(s.issue) + "</p>" : ""}
@@ -617,6 +667,36 @@ async function action(a, id) {
           "</p><small>No email was sent by this check.</small>",
       );
     }
+    case "driveStart": {
+      if (location.origin + "/adminbd" !== data.backup.drive.redirect)
+        return popup(
+          "Open the main site",
+          "<p>Sign in from " +
+            esc(data.backup.drive.redirect) +
+            " to connect Google Drive.</p>",
+        );
+      const connect = await api("drive/start", {});
+      sessionStorage.setItem("dairyDriveState", connect.state);
+      return location.assign(connect.url);
+    }
+    case "driveSync":
+      await api("drive/sync", { month });
+      await load();
+      return notify("Workbooks queued. Use Refresh status to see progress.");
+    case "shareBook":
+      if (
+        !confirm(
+          "Give " +
+            u.email +
+            " viewer access to all months in " +
+            u.name +
+            "’s workbook? Google will email this invitation.",
+        )
+      )
+        return;
+      await api("drive/share", { id });
+      await load();
+      return notify("Viewer access granted.");
     case "cloud":
       return cloudBackup();
     case "refresh":
@@ -791,6 +871,7 @@ function login() {
   main.innerHTML = `<div class="login panel">${brand}<div class="hero"></div><h1>${adminPath ? "Admin sign in" : "Customer sign in"}</h1><p>Sign in with your registered dairy account.</p><form id="login">${field("email", "Email", "", "email")}${field("password", "Password", "", "password")}${submit("Sign in")}${btn("google", "Continue with Google")}${btn("reset", "Forgot password?", "", "plain")}<p class="error"></p></form></div>`;
 }
 async function start() {
+  readDriveReturn();
   cfg = await (await fetch("/config")).json();
   month = cfg.today.slice(0, 7);
   if (cfg.demo) return load();
@@ -811,7 +892,7 @@ async function start() {
     modal.close();
     main.textContent = "Opening your dairy account…";
     load()
-      .then(promptPush)
+      .then(afterLogin)
       .catch((e) => {
         if (auth.currentUser !== user) return;
         main.innerHTML =
